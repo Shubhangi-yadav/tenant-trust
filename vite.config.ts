@@ -10,6 +10,8 @@ export default defineConfig(() => ({
   },
   plugins: [dyadComponentTagger(), react()],
   resolve: {
+    // Supabase Auth UI ships its own React dependency; use the app's renderer and hooks together.
+    dedupe: ["react", "react-dom"],
     alias: {
       "@": path.resolve(__dirname, "./src"),
     },
