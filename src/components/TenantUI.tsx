@@ -7,7 +7,7 @@ export function PageHead({ title, subtitle, action }: { title: string; subtitle:
 }
 export function Simulation({ children }: { children: ReactNode }) { return <div className="prototype-banner"><FlaskConical size={16}/>{children}</div>; }
 export function Badge({ status }: { status: string }) {
-  return <span className={`badge ${['Verified','Approved','Resolved','On time','Simulated protection'].includes(status) ? 'good' : ['Pending','Open','Under review','Late'].includes(status) ? 'wait' : status === 'Rejected' ? 'bad' : ''}`}>{status}</span>;
+  return <span className={`badge ${['Verified','Approved','Resolved','On time','Simulated protection'].includes(status) ? 'good' : ['Pending','Submitted','Under Review','Late'].includes(status) ? 'wait' : status === 'Rejected' ? 'bad' : ''}`}>{status}</span>;
 }
 export function Empty({ children }: { children: ReactNode }) { return <p className="muted rounded-xl border border-dashed p-4 text-sm">{children}</p>; }
 export function Field({ title, children }: { title: string; children: ReactNode }) { return <label className="field">{title}{children}</label>; }

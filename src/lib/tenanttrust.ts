@@ -5,10 +5,10 @@ export type Attachment = { name: string; data: string };
 export type Rental = { id: string; tenant: string; address: string; landlord: string; email: string; rent: number; start: string; end: string; status: Decision; files: Attachment[] };
 export type Payment = { id: string; tenant: string; month: string; amount: number; onTime: boolean };
 export type Request = { id: string; tenant: string; email: string; rent: number; suggested: number; score: number; status: 'Pending' | 'Approved' | 'Rejected' };
-export type Evidence = { id: string; phase: 'Move-in' | 'Move-out'; notes: string; author: string; file?: Attachment };
-export type Deduction = { id: string; description: string; amount: number; author: string };
-export type Dispute = { id: string; deduction: string; reason: string; status: 'Open' | 'Under review' | 'Resolved'; response?: string };
-export type Case = { tenant: string; email: string; property: string; amount: number; evidence: Evidence[]; deductions: Deduction[]; disputes: Dispute[] };
+export type Evidence = { id: string; phase: 'Move-in' | 'Move-out'; notes: string; author: string; files: Attachment[] };
+export type Deduction = { id: string; description: string; amount: number; author: string; reason: string; files: Attachment[] };
+export type Dispute = { id: string; deduction: string; reason: string; amount: number; status: 'Submitted' | 'Under Review' | 'Resolved'; response?: string; finalDeduction?: number };
+export type Case = { id: string; tenant: string; email: string; property: string; amount: number; evidence: Evidence[]; deductions: Deduction[]; disputes: Dispute[] };
 export type Notice = { id: string; tenant: string; text: string; date: string };
 export type Store = { accounts: Account[]; rentals: Rental[]; payments: Payment[]; requests: Request[]; cases: Case[]; notices: Notice[] };
 export const demoPassword = 'TenantTrust123';
@@ -33,12 +33,12 @@ export function seed(): Store {
     ],
     payments: Array.from({length: 8}, (_, i) => ({ id: `p${i}`, tenant: tenant.id, month: `2025-${String(i + 5).padStart(2,'0')}`, amount: 24000, onTime: i !== 1 })),
     requests: [],
-    cases: [{ tenant: tenant.id, email: landlord.email, property: 'Flat 204, Maple Heights, Indiranagar, Bengaluru', amount: 48000,
-      evidence: [{ id: 'e1', phase: 'Move-in', notes: 'Minor scuff marks on the living room wall were present at handover.', author: tenant.name }, { id: 'e2', phase: 'Move-out', notes: 'Flat cleaned, keys returned, and living room scuffs noted again.', author: landlord.name }],
-      deductions: [{ id: 'd1', description: 'Living room repainting', amount: 4500, author: landlord.name }],
-      disputes: [{ id: 's1', deduction: 'd1', reason: 'The marks were already documented at move-in. Please review the condition notes before making a deduction.', status: 'Open' }],
+    cases: [{ id: 'maple-heights', tenant: tenant.id, email: landlord.email, property: 'Flat 204, Maple Heights, Indiranagar, Bengaluru', amount: 48000,
+      evidence: [{ id: 'e1', phase: 'Move-in', notes: 'Minor scuff marks on the living room wall were present at handover.', author: tenant.name, files: [] }, { id: 'e2', phase: 'Move-out', notes: 'Flat cleaned, keys returned, and living room scuffs noted again.', author: landlord.name, files: [] }],
+      deductions: [{ id: 'd1', description: 'Living room repainting', amount: 4500, author: landlord.name, reason: 'Proposed repainting charge for scuff marks noted during the move-out inspection.', files: [] }],
+      disputes: [{ id: 's1', deduction: 'd1', reason: 'The marks were already documented at move-in. Please review the condition notes before making a deduction.', amount: 4500, status: 'Submitted' }],
     }],
-    notices: [{ id: 'n1', tenant: tenant.id, text: 'Your DepositSafe dispute is open and awaiting a landlord response.', date: '2025-12-20' }, { id: 'n2', tenant: tenant.id, text: 'Your Maple Heights rental record is awaiting verification.', date: '2025-12-19' }, { id: 'n3', tenant: tenant.id, text: 'Your Lakeview Residency rental record was verified.', date: '2025-12-17' }],
+    notices: [{ id: 'n1', tenant: tenant.id, text: 'Your DepositSafe dispute was submitted and is awaiting landlord review.', date: '2025-12-20' }, { id: 'n2', tenant: tenant.id, text: 'Your Maple Heights rental record is awaiting verification.', date: '2025-12-19' }, { id: 'n3', tenant: tenant.id, text: 'Your Lakeview Residency rental record was verified.', date: '2025-12-17' }],
   };
   const score = trust(store, tenant.id);
   const rent = tenant.rent ?? 24000;
@@ -49,7 +49,36 @@ export function notify(store: Store, tenant: string, text: string): Store {
   return { ...store, notices: [{ id: id(), tenant, text, date: new Date().toISOString().slice(0,10) }, ...store.notices] };
 }
 export function load(): Store {
-  try { const saved = localStorage.getItem(key); return saved ? JSON.parse(saved) as Store : seed(); } catch { return seed(); }
+  try {
+    const saved = localStorage.getItem(key);
+    if (!saved) return seed();
+    type SavedCase = Omit<Case, 'evidence' | 'disputes'> & {
+      evidence: (Evidence & { file?: Attachment })[];
+      disputes: (Omit<Dispute, 'status'> & { status: Dispute['status'] | 'Open' | 'Under review' })[];
+    };
+    const store = JSON.parse(saved) as Omit<Store, 'cases'> & { cases: SavedCase[] };
+    return { ...store, cases: store.cases.map((c, i) => ({
+      ...c, id: c.id ?? 'legacy-' + i,
+      evidence: c.evidence.map(({ file, ...e }) => ({ ...e, files: e.files ?? (file ? [file] : []) })),
+      deductions: c.deductions.map(d => ({ ...d, files: d.files ?? [], reason: d.reason ?? '' })),
+      disputes: c.disputes.map(d => {
+        const original = c.deductions.find(x => x.id === d.deduction)?.amount ?? 0;
+        return { ...d, amount: d.amount ?? original,
+          status: d.status === 'Open' ? 'Submitted' : d.status === 'Under review' ? 'Under Review' : d.status,
+          finalDeduction: d.finalDeduction ?? (d.status === 'Resolved' ? original : undefined) };
+      }),
+    })) };
+  } catch { return seed(); }
+}
+export function depositCaseTotals(item: Case) {
+  const proposed = item.deductions.reduce((total, d) => total + d.amount, 0);
+  const disputed = item.disputes.reduce((total, d) => total + d.amount, 0);
+  const pending = item.disputes.filter(d => d.status !== 'Resolved').length;
+  const applied = item.deductions.reduce((total, deduction) => {
+    const dispute = item.disputes.find(d => d.deduction === deduction.id && d.status === 'Resolved');
+    return total + (dispute?.finalDeduction ?? deduction.amount);
+  }, 0);
+  return { proposed, disputed, pending, applied, refundable: item.amount - applied };
 }
 export function scoreParts(store: Store, tenant: string) {
   const payments = store.payments.filter(p => p.tenant === tenant);
@@ -93,14 +122,20 @@ export async function credential(email: string, password: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`tenanttrust-demo:${email}:${password}`));
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
 }
-export async function attachment(data: FormData, name: string): Promise<Attachment | undefined> {
-  const file = data.get(name);
-  if (!(file instanceof File) || !file.size) return;
-  if (file.size > 512 * 1024) throw new Error('Each attachment must be 512 KB or smaller.');
-  if (!['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Attach a PDF, PNG, JPG or WebP file.');
-  const encoded = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('The attachment could not be read.')); reader.readAsDataURL(file); });
-  return { name: file.name, data: encoded };
-}
 export const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
-export const accept = 'application/pdf,image/png,image/jpeg,image/webp';
+export const photoTypes = 'image/png,image/jpeg,image/webp';
+export const accept = `application/pdf,${photoTypes}`;
+export async function attachments(data: FormData, name: string, photoOnly = false): Promise<Attachment[]> {
+  const files = data.getAll(name).filter((file): file is File => file instanceof File && file.size > 0);
+  if (files.length > 3) throw new Error('Choose no more than three files per entry.');
+  return Promise.all(files.map(async file => {
+    if (file.size > 512 * 1024) throw new Error('Each file must be 512 KB or smaller.');
+    if (!(photoOnly ? photoTypes : accept).split(',').includes(file.type)) throw new Error(photoOnly ? 'Choose PNG, JPG or WebP photographs.' : 'Attach a PDF, PNG, JPG or WebP file.');
+    const encoded = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('The attachment could not be read.')); reader.readAsDataURL(file); });
+    return { name: file.name, data: encoded };
+  }));
+}
+export async function attachment(data: FormData, name: string): Promise<Attachment | undefined> {
+  return (await attachments(data, name))[0];
+}
 export type Save = (next: Store | ((current: Store) => Store), message: string) => boolean;
