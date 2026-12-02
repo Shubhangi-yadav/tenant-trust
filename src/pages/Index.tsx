@@ -1,9 +1,9 @@
 import { ArrowDown, ArrowRight, BadgeCheck, Building2, Check, CirclePlay, ClipboardCheck, Fingerprint, FlaskConical, Gauge, IndianRupee, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { demos, depositEstimate, rupees, seed, trust } from '@/lib/tenanttrust';
+import { depositEstimate, rupees } from '@/lib/tenanttrust';
 
-const sampleScore = trust(seed(), demos.tenant.id);
-const sampleDeposit = depositEstimate(demos.tenant.rent ?? 0, sampleScore);
+const sampleScore = 76;
+const sampleDeposit = depositEstimate(24000, sampleScore);
 
 export function Brand() {
   return <Link to="/" className="brand"><img src="/tenanttrust.svg" alt="" />Tenant<span>Trust</span></Link>;

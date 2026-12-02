@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowRight, Bell, CalendarDays, IndianRupee, ShieldCheck, UserRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge, DemoForm, Empty, Field, Files, PageHead, ScoreRing } from '@/components/TenantUI';
-import { accept, attachment, benchmarkMonths, currentMonth, demos, depositEstimate, depositTiers, id, monthLabel, notify, rupees, scoreParts, text, trust, type Account, type Attachment, type Save, type Store } from '@/lib/tenanttrust';
+import { accept, attachment, benchmarkMonths, currentMonth, demos, depositEstimate, depositTiers, id, monthLabel, rupees, scoreParts, text, trust, type Account, type Attachment, type Save, type Store } from '@/lib/tenanttrust';
 
 export type WorkspaceProps = { account: Account; store: Store; save: Save };
 const tenantRoute = '/workspace/tenant';
@@ -18,7 +18,7 @@ export function TenantDashboard({ account, store, save }: WorkspaceProps) {
     const month = text(data,'month'); const amount = Number(data.get('amount'));
     if (!month || month > currentMonth()) throw new Error('Choose a current or past month.');
     if (payments.some(p => p.month === month)) throw new Error('A payment already exists for this month.');
-    return save(s => notify({ ...s, accounts: s.accounts.map(a => a.id === account.id && (!payments.length || month >= payments[0].month) ? { ...a, rent: amount } : a), payments: [...s.payments,{ id: id(), tenant: account.id, month, amount, onTime: text(data,'punctual') === 'yes' }] },account.id,`Rent payment logged for ${monthLabel(month)}.`),'Payment saved. Trust Score recalculated.');
+    return save('payment', { id: id(), month, amount, onTime: text(data,'punctual') === 'yes' }, 'Payment saved. Trust Score recalculated.');
   }}><Field title="Payment month"><input name="month" type="month" required max={currentMonth()}/></Field><Field title="Rent paid (₹)"><input name="amount" type="number" required min="1" max="10000000" defaultValue={rent || undefined}/></Field><Field title="Payment timing"><select name="punctual"><option value="yes">On time</option><option value="no">Late</option></select></Field></DemoForm></section><div className="grid gap-4"><section className="card"><h2 className="flex items-center gap-2"><UserRound size={19}/> Tenant profile</h2><p className="mt-3 font-bold">{account.name}</p><p className="muted entry text-sm">{account.email}</p><p className="muted text-sm">+91 {account.phone}</p></section><section className="card"><h2 className="mb-3 flex items-center gap-2"><Bell size={19}/> Recent notifications</h2>{notices.length ? <ul className="divide-y">{notices.map(n => <li key={n.id} className="py-2.5 text-sm">{n.text}<time className="muted mt-1 block text-xs" dateTime={n.date}>{new Date(`${n.date}T00:00:00`).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}</time></li>)}</ul> : <Empty>No updates yet.</Empty>}</section></div></div></>;
 }
 
@@ -28,9 +28,9 @@ export function History({ account, store, save }: WorkspaceProps) {
     const address = text(data,'address'); const landlord = text(data,'landlord'); const email = text(data,'email').toLowerCase(); const start = text(data,'start'); const end = text(data,'end');
     if (address.length < 8 || landlord.length < 2) throw new Error('Enter a full property address and landlord name.');
     if (end < start || end > currentMonth()) throw new Error('The end month must be on or after the start month and not in the future.');
-    if (email === account.email || store.accounts.some(a => a.email === email && a.role !== 'landlord')) throw new Error('Enter a landlord email, not a tenant email.');
+    if (email === account.email) throw new Error('Enter a landlord email, not a tenant email.');
     const files = (await Promise.all([attachment(data,'agreement'), attachment(data,'proof')])).filter((f): f is Attachment => Boolean(f));
-    return save(s => notify({ ...s, rentals: [...s.rentals,{id: id(), tenant: account.id, address, landlord, email, start, end, rent: Number(data.get('rent')), status:'Pending', files}] },account.id,`Rental record submitted for ${address}.`),'Rental record submitted.');
+    return save('rental', { id: id(), address, email, start, end, rent: Number(data.get('rent')), files }, 'Rental record submitted.');
   }}><div className="sm:col-span-2"><Field title="Property address"><input name="address" required maxLength={160} placeholder="Flat, building, locality, city"/></Field></div><Field title="Landlord name"><input name="landlord" required maxLength={80} placeholder="Meera Iyer"/></Field><Field title="Landlord email"><input name="email" type="email" required maxLength={120} placeholder={demos.landlord.email}/></Field><Field title="Start month"><input name="start" type="month" max={currentMonth()} required/></Field><Field title="End month"><input name="end" type="month" max={currentMonth()} required/></Field><Field title="Monthly rent (₹)"><input name="rent" type="number" min="1" max="10000000" required/></Field><div className="sm:col-span-2"><p className="muted text-xs">Optional fictional files, up to 512 KB each. PDF, PNG, JPG or WebP.</p></div><Field title="Rental agreement"><input name="agreement" type="file" accept={accept}/></Field><Field title="Rent payment proof"><input name="proof" type="file" accept={accept}/></Field></DemoForm></section><section className="card"><h2 className="mb-4">Submitted records</h2>{records.length ? <div className="space-y-3">{records.map(r => <article key={r.id} className="entry rounded-xl border p-4"><div className="flex flex-wrap items-start justify-between gap-2"><h3>{r.address}</h3><Badge status={r.status}/></div><p className="muted mt-2 text-sm">{r.landlord} · {r.email}</p><p className="mt-2 text-sm">{monthLabel(r.start)} – {monthLabel(r.end)} · {rupees(r.rent)}/mo</p><Files files={r.files}/></article>)}</div> : <Empty>Add your first rental record to get started.</Empty>}</section></div></>;
 }
 
@@ -101,10 +101,9 @@ export function Deposit({ account, store, save }: WorkspaceProps) {
         <section className="card"><h2 className="mb-4">Send to a landlord</h2><DemoForm columns={false} submitLabel="Submit deposit request" onSubmit={data => {
           if (!valid) throw new Error('Enter a valid monthly rent in the calculator first.');
           const email = text(data,'email').toLowerCase();
-          if (!store.accounts.some(a => a.email === email && a.role === 'landlord')) throw new Error('Use an email from a registered landlord demo account.');
           if (requests.some(r => r.email === email && r.status === 'Pending')) throw new Error('This landlord already has a pending request from you.');
-          return save(s => notify({ ...s, requests: [...s.requests,{ id: id(), tenant: account.id, email, rent: amount, suggested, score, status: 'Pending' }] },account.id,'Deposit recommendation of ' + rupees(suggested) + ' submitted.'),'Deposit request submitted.');
-        }}><Field title="Landlord demo email"><input name="email" type="email" required placeholder={demos.landlord.email} defaultValue={account.id === demos.tenant.id ? demos.landlord.email : ''}/></Field></DemoForm><h3 className="mb-3 mt-6">Request history</h3>{requests.length ? <ul className="divide-y">{requests.map(r => <li className="entry flex flex-wrap justify-between gap-2 py-3 text-sm" key={r.id}><div><b>{rupees(r.suggested)}</b><p className="muted">{r.email} · Score at request: {r.score}</p></div><Badge status={r.status}/></li>)}</ul> : <Empty>No deposit requests submitted.</Empty>}</section>
+          return save('deposit_request', { id: id(), email, rent: amount }, 'Deposit request submitted.');
+        }}><Field title="Landlord email"><input name="email" type="email" required placeholder={demos.landlord.email} defaultValue={account.id === demos.tenant.id ? demos.landlord.email : ''}/></Field></DemoForm><h3 className="mb-3 mt-6">Request history</h3>{requests.length ? <ul className="divide-y">{requests.map(r => <li className="entry flex flex-wrap justify-between gap-2 py-3 text-sm" key={r.id}><div><b>{rupees(r.suggested)}</b><p className="muted">{r.email} · Score at request: {r.score}</p></div><Badge status={r.status}/></li>)}</ul> : <Empty>No deposit requests submitted.</Empty>}</section>
       </div>
     </div>
   </>;
