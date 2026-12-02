@@ -35,6 +35,16 @@ function Application() {
   const { pathname, hash } = useLocation();
   useEffect(() => { if (!hash) window.scrollTo({top:0,behavior:'instant'}); }, [pathname,hash]);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 5200); return () => window.clearTimeout(timer); }, [toast]);
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.storageArea !== localStorage || (event.key !== key && event.key !== null)) return;
+      const updated = load();
+      current.current = updated;
+      setStore(updated);
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   const save: Save = (next, message) => {
     const updated = typeof next === 'function' ? next(current.current) : next;
     try { localStorage.setItem(key, JSON.stringify(updated)); }

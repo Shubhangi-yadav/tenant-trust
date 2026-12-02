@@ -25,14 +25,14 @@ export const currentMonth = () => new Date().toISOString().slice(0, 7);
 const landlord = demos.landlord;
 const tenant = demos.tenant;
 export function seed(): Store {
-  return {
+  const store: Store = {
     accounts: [tenant, landlord],
     rentals: [
       { id: 'r1', tenant: tenant.id, address: 'Flat 3B, Lakeview Residency, HSR Layout, Bengaluru', landlord: landlord.name, email: landlord.email, rent: 22000, start: '2023-01', end: '2024-12', status: 'Verified', files: [] },
       { id: 'r2', tenant: tenant.id, address: 'Flat 204, Maple Heights, Indiranagar, Bengaluru', landlord: landlord.name, email: landlord.email, rent: 24000, start: '2025-01', end: '2025-12', status: 'Pending', files: [] },
     ],
     payments: Array.from({length: 8}, (_, i) => ({ id: `p${i}`, tenant: tenant.id, month: `2025-${String(i + 5).padStart(2,'0')}`, amount: 24000, onTime: i !== 1 })),
-    requests: [{ id: 'q1', tenant: tenant.id, email: landlord.email, rent: 24000, suggested: 36000, score: 86, status: 'Pending' }],
+    requests: [],
     cases: [{ tenant: tenant.id, email: landlord.email, property: 'Flat 204, Maple Heights, Indiranagar, Bengaluru', amount: 48000,
       evidence: [{ id: 'e1', phase: 'Move-in', notes: 'Minor scuff marks on the living room wall were present at handover.', author: tenant.name }, { id: 'e2', phase: 'Move-out', notes: 'Flat cleaned, keys returned, and living room scuffs noted again.', author: landlord.name }],
       deductions: [{ id: 'd1', description: 'Living room repainting', amount: 4500, author: landlord.name }],
@@ -40,6 +40,10 @@ export function seed(): Store {
     }],
     notices: [{ id: 'n1', tenant: tenant.id, text: 'Your DepositSafe dispute is open and awaiting a landlord response.', date: '2025-12-20' }, { id: 'n2', tenant: tenant.id, text: 'Your Maple Heights rental record is awaiting verification.', date: '2025-12-19' }, { id: 'n3', tenant: tenant.id, text: 'Your Lakeview Residency rental record was verified.', date: '2025-12-17' }],
   };
+  const score = trust(store, tenant.id);
+  const rent = tenant.rent ?? 24000;
+  store.requests.push({ id: 'q1', tenant: tenant.id, email: landlord.email, rent, suggested: depositEstimate(rent, score).suggested, score, status: 'Pending' });
+  return store;
 }
 export function notify(store: Store, tenant: string, text: string): Store {
   return { ...store, notices: [{ id: id(), tenant, text, date: new Date().toISOString().slice(0,10) }, ...store.notices] };
@@ -49,20 +53,42 @@ export function load(): Store {
 }
 export function scoreParts(store: Store, tenant: string) {
   const payments = store.payments.filter(p => p.tenant === tenant);
+  const onTime = payments.filter(p => p.onTime).length;
   const verified = store.rentals.filter(r => r.tenant === tenant && r.status === 'Verified');
   const index = (value: string) => { const [y, m] = value.split('-').map(Number); return y * 12 + m; };
   const months = new Set<number>();
   verified.forEach(r => { for (let m = index(r.start); m <= index(r.end) && months.size < 24; m++) months.add(m); });
   const open = store.cases.filter(c => c.tenant === tenant).flatMap(c => c.disputes).filter(d => d.status !== 'Resolved').length;
+  const hasHistory = payments.length > 0 || verified.length > 0;
   return [
-    { name: 'Payment punctuality', max: 40, value: payments.length ? Math.round(40 * payments.filter(p => p.onTime).length / payments.length) : 0, tip: 'Log on-time rent payments to build your payment track record.' },
-    { name: 'Verified rental history', max: 25, value: Math.min(25, verified.length * 20), tip: 'Ask previous landlords to verify your rental records.' },
-    { name: 'Rental duration', max: 20, value: Math.round(months.size * 20 / 24), tip: 'Add proof of longer tenancies. Up to 24 verified months count.' },
-    { name: 'Dispute history', max: 15, value: verified.length || payments.length ? Math.max(0, 15 - open * 4) : 0, tip: 'Keep a condition record and follow up on unresolved disputes. This is an illustrative scoring rule, not a judgment of fault.' },
+    { name: 'Rent payment punctuality', max: 40, value: payments.length ? Math.round(40 * onTime / payments.length) : 0,
+      detail: `${onTime} of ${payments.length} logged payments on time. Points are proportional to that share.`, tip: 'Log your rent payments and aim to pay on time.' },
+    { name: 'Verified rental history', max: 30, value: Math.min(30, verified.length * 15),
+      detail: `${verified.length} verified ${verified.length === 1 ? 'record' : 'records'}. Each earns 15 points, up to 30.`, tip: 'Ask previous landlords to verify your rental records.' },
+    { name: 'Rental duration', max: 20, value: Math.round(months.size * 20 / 24),
+      detail: `${months.size} of 24 eligible months counted. Only verified months count, and overlaps count once.`, tip: 'Add proof of longer tenancies.' },
+    { name: 'Dispute history', max: 10, value: hasHistory ? Math.max(0, 10 - open * 4) : 0,
+      detail: `${open} unresolved ${open === 1 ? 'dispute' : 'disputes'}. With payment or verified rental history, start at 10 and subtract 4 per unresolved dispute (minimum 0).`, tip: 'Keep condition records and follow up on unresolved disputes. This rule does not assign fault.' },
   ];
 }
 export const trust = (store: Store, tenant: string) => scoreParts(store, tenant).reduce((total, part) => total + part.value, 0);
-export const multiplier = (value: number) => value >= 90 ? 1 : value >= 80 ? 1.5 : value >= 65 ? 2 : value >= 50 ? 2.5 : 3;
+
+export const depositTiers = [
+  { min: 80, max: 100, months: 1 },
+  { min: 60, max: 79, months: 2 },
+  { min: 40, max: 59, months: 3 },
+  { min: 0, max: 39, months: 4 },
+];
+export const benchmarkMonths = 4;
+export function depositEstimate(rent: number, score: number) {
+  const months = depositTiers.find(tier => score >= tier.min)?.months ?? benchmarkMonths;
+  const benchmark = rent * benchmarkMonths;
+  const suggested = rent * months;
+  const savings = benchmark - suggested;
+  const savingsPercent = (benchmarkMonths - months) / benchmarkMonths * 100;
+  return { months, benchmark, suggested, savings, savingsPercent };
+}
+
 export async function credential(email: string, password: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`tenanttrust-demo:${email}:${password}`));
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
